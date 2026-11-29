@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite it as below."
+title: "What Does Privacy Cost? Federated Facial Expression Recognition"
+type: software
+license: MIT
+authors:
+  - family-names: Almazrouei
+    given-names: Tahnoon
+  - family-names: Alghaithi
+    given-names: Ali
+  - family-names: Alqaydi
+    given-names: Mohamed
+  - family-names: Alkaabi
+    given-names: Khalifa Ahmed
+  - family-names: Alnaqbi
+    given-names: Omar Khalfan
+keywords:
+  - federated learning
+  - facial expression recognition
+  - affective computing
+  - differential privacy
+  - edge AI
