@@ -1,0 +1,49 @@
+# Datasets: never commit (licences forbid redistribution)
+data/
+data_smoke/
+*.csv
+fer2013*
+ExpW/
+RAF-DB/
+KDEF/
+fairface/
+
+# Trained weights and results: publish via GitHub Releases, not git
+results*/
+runs/
+models/
+deploy/
+*.pt
+*.pth
+*.onnx
+*.npy
+*.npz
+*.tar
+*.tar.gz
+wheels/
+jetson_whl/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Screenshots and recordings (may contain a person's face)
+*.mp4
+*.avi
+*.mov
+screenshots/
+shots/
+
+# Secrets and local files
+.env
+kaggle.json
+*.key
+.DS_Store
+Thumbs.db
+
+# Windows download leftovers
+*:Zone.Identifier
+*(1).py
