@@ -1,254 +1,316 @@
-# What Does Privacy Cost? Federated Facial Expression Recognition
+<div align="center">
 
-CSBP 499 semester project, topic #10 (Privacy Preserving Federated Affect Recognition).
+# What Does Privacy Cost?
 
-Five simulated institutions each hold labelled face images they may not share. They train
-one shared expression model with FedAvg, where only model weights travel. We measure what
-that costs compared with normal centralized training: accuracy, communication, fairness
-across sites and privacy leakage. Labels are FER+ (10 annotators per image, majority vote,
-8 classes). Three real pretrained models are compared:
+### Federated facial expression recognition: accuracy, communication, fairness and leakage, measured together
 
-| Model | What is trained | Values that travel per site per round |
-| --- | --- | --- |
-| **ResNet-18** (ImageNet weights) | Everything, at 112 px | 11.2 M (≈45 MB in fp32) |
-| **CLIP ViT-B/16 + LoRA** | Rank-8 adapters on attention q and v in all 12 layers + a linear head, at 224 px | ≈0.3 M (≈1.2 MB) |
-| **CLIP ViT-B/16 + linear head** | Only a linear layer on frozen features | ≈4 k (≈16 KB) |
+[![CI](https://github.com/TahnoonAlmazrouei/federated-affect-recognition/actions/workflows/ci.yml/badge.svg)](https://github.com/TahnoonAlmazrouei/federated-affect-recognition/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
+![PyTorch](https://img.shields.io/badge/PyTorch-CUDA%2012.8-EE4C2C?logo=pytorch&logoColor=white)
+![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-GPU-005CED?logo=onnx&logoColor=white)
+![Jetson](https://img.shields.io/badge/NVIDIA%20Jetson-Orin%20Nano-76B900?logo=nvidia&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-x86%20%2B%20ARM64-2496ED?logo=docker&logoColor=white)
+![License](https://img.shields.io/badge/license-MIT-green)
 
-The head's backbone (CLIP vs DINOv2) is chosen on the public validation split. The small CNN
-from the first version can still be run (`--backbone cnn`) as a from-scratch reference.
+*CSBP499 Affective Computing, Group G7, Section 01 &nbsp;|&nbsp; UAE University*
 
-## Research question and hypotheses
+</div>
 
-**RQ.** With FER+ split across 5 sites, how much macro-F1 does federated training lose
-compared with centralized training as label skew grows, at what communication cost, and who
-pays for it?
+---
 
-- **H1** On an even split, FedAvg is within 2 macro-F1 points of centralized training that
-  gets the same number of passes over the data.
-- **H2** Accuracy falls as label skew grows (Dirichlet α = 100 → 0.5 → 0.1).
-- **H3** Adapting a pretrained model through a few trainable values (LoRA, linear head)
-  matches full fine-tuning at a small fraction of the communication.
-- **H4** Weighting every site equally, instead of by its size, raises the worst-served site
-  under strong skew.
-- **H5** Letting each site fine-tune the final layer on its own data (personalization)
-  raises the worst-served site under strong skew.
-- **H6** FedProx, with μ tuned on the validation split, beats FedAvg under skew.
-- **H7** Uploading updates in 16-bit floats halves the upload with under 1 point of loss.
+## In one minute
 
-`results_v3/summary.md` gives a verdict for each one, per model, from the measured numbers.
-Differences are paired by seed and only called "supported" when the mean gain is larger than
-its spread across seeds.
+Five simulated institutions each hold face images they are not allowed to share. They train **one** expression model together, and **only model updates travel, never a face**. We then measure what that costs, four ways, for the same models, data and compute:
 
-## Setup (WSL Ubuntu, RTX 50-series)
+| | |
+|---|---|
+| **Accuracy** | Federation is nearly free on an even split (within about 1 macro-F1 point of centralized) and **17 to 26 points better than training alone**. Strong label skew costs 4 to 12 points. |
+| **Communication** | CLIP + LoRA is the best federated model (**69.4 macro-F1**) while sending **75× less data** than full fine-tuning (179 MB vs 13.4 GB over training). |
+| **Fairness** | Fine-tuning the last layer at each site lifts the worst-served site by **17 to 27 points**. FedProx gives no reliable gain. |
+| **Privacy** | A membership-inference attack finds only 1.1 to 2.7% of members at 1% false positives. DP-SGD costs 15 points at ε = 1 and **erases rare expressions** (disgust recall 41% → 3%) while overall accuracy looks unchanged. |
+| **Edge AI** | The federated ResNet-18 runs **fully offline on a Jetson Orin Nano GPU at 5.5 ms per face** (183 faces/s), with a consent-gated live camera demo. |
 
+97 training runs, 3 data splits (seeds), 7 hypotheses, about 17 hours on one RTX 5060 Laptop GPU.
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph S1[Site 1]
+        D1[(faces stay here)] --> T1[train locally]
+    end
+    subgraph S2[Site 2]
+        D2[(faces stay here)] --> T2[train locally]
+    end
+    subgraph S3[Site 3 to 5]
+        D3[(faces stay here)] --> T3[train locally]
+    end
+    T1 -- update only --> AGG{{Server: average updates<br/>FedAvg / FedProx}}
+    T2 -- update only --> AGG
+    T3 -- update only --> AGG
+    AGG -- new shared model --> T1
+    AGG -- new shared model --> T2
+    AGG -- new shared model --> T3
+    AGG --> ONNX[Export to ONNX]
+    ONNX --> EDGE[Jetson Orin Nano<br/>offline check-in]
 ```
-cd ~/projects/CSBP499
+
+Each round the server sends the shared model to all five sites, each site trains on its own faces and returns only its update, and the server averages the updates. Because sites see different mixes of expressions (label skew, controlled with a Dirichlet split), the study asks **who pays** for federation.
+
+<p align="center"><img src="docs/figures/site_mix.png" width="92%" alt="Emotion mix at each of the five simulated sites for three skew levels"></p>
+<p align="center"><sub>The five simulated sites at three skew levels (α = 100, 0.5, 0.1): nearly identical, moderately different, very lopsided.</sub></p>
+
+### Three ways to federate a pretrained model
+
+| Model | What is trained and sent | Values per round | Per site per round |
+|---|---|---:|---:|
+| **ResNet-18** (ImageNet) | every layer, 112 px | 11.2 M | 45 MB |
+| **CLIP ViT-B/16 + LoRA** | rank-8 adapters on attention q and v, plus a linear layer, 224 px | 0.3 M | 1.2 MB |
+| **CLIP ViT-B/16 + linear head** | one linear layer on frozen features | 4,104 | 16 KB |
+
+Every federated setting is matched against **two baselines** with the same compute: **centralized** training (the ceiling) and **local-only** training (each site alone).
+
+---
+
+## Results
+
+### Accuracy: test macro-F1 (%), mean ± std over three seeds
+
+| Model | Centralized | Local-only | FedAvg α=100 (even) | FedAvg α=0.5 | FedAvg α=0.1 (strong skew) |
+|---|---:|---:|---:|---:|---:|
+| CLIP head | 66.5 ± 0.6 | 46.5 ± 1.7 | 66.3 ± 0.2 | 66.1 ± 0.9 | 61.9 ± 0.7 |
+| **CLIP + LoRA** | **74.2 ± 1.3** | 52.8* | 72.9* | **69.4 ± 1.3** | **62.7 ± 3.7** |
+| ResNet-18 | 71.2 ± 1.5 | 42.4 ± 3.0 | 71.2 ± 0.2 | 68.4 ± 2.0 | 59.4 ± 3.4 |
+
+<sub>* one seed. Each score carries a 95% bootstrap interval of about ±3 to 4 points.</sub>
+
+<p align="center"><img src="docs/figures/skew.png" width="92%" alt="Macro-F1 under growing label skew for each model"></p>
+
+### Hypotheses: what held and what did not
+
+| | CLIP head | CLIP + LoRA | ResNet-18 |
+|---|---|---|---|
+| **H1** Even split: FedAvg within 2 points of centralized | yes (−0.3) | yes* (−1.3) | yes (0.0) |
+| **H2** Accuracy falls as label skew grows | yes (−4.4) | yes (−10.2) | yes (−11.8) |
+| **H3** Few trainable values match full fine-tuning at <10% of the traffic | no (−2.3) | **yes** (+1.0, 1.3% of MB) | reference |
+| **H4** Equal site weights raise the worst site | yes (+7.9) | direction* | unclear (+5.6 ± 9.9) |
+| **H5** Per-site last layer raises the worst site | yes (+17.4) | yes (+23.6) | yes (+26.6) |
+| **H6** Tuned FedProx beats FedAvg under skew | no (≈0) | no* | only α=0.5 (+1.2) |
+| **H7** fp16 uploads halve traffic with <1 point lost | yes | yes* | yes |
+
+<sub>* one seed. A hypothesis is "supported" only when the mean paired gain over seeds exceeds its spread. Negative results are reported as they came out.</sub>
+
+### Communication
+
+<p align="center"><img src="docs/figures/communication.png" width="75%" alt="Validation macro-F1 against total data sent, log scale"></p>
+
+CLIP + LoRA reaches the best federated score while sending **179 MB** in total. Full ResNet-18 fine-tuning sends **13.4 GB**, about 216× the size of the raw dataset (62 MB): privacy bought at a large network price. fp16 uploads halve the upload with −0.0 to +0.7 points.
+
+### Fairness across sites
+
+<p align="center"><img src="docs/figures/fairness_worst_site.png" width="75%" alt="Accuracy of the worst-served site for each method"></p>
+
+Under strong skew the centralized model still serves every site at 78 to 83% on that site's own mix, so the mixes themselves are not the problem: federation leaves the worst site up to 23 points behind. Personalization (each site fine-tunes the final layer locally) lifts the worst site of every model by 17 to 27 points.
+
+### Privacy: membership inference and DP-SGD
+
+<p align="center"><img src="docs/figures/privacy.png" width="62%" alt="Membership-inference AUC and true-positive rate at 1% false positives"></p>
+
+- Training on one small site leaks most (AUC 0.67 to 0.78). **FedAvg leaks no more than centralized training** (0.52 to 0.56 vs 0.52 to 0.60).
+- Leakage grows with the number of trained values: head < LoRA < ResNet-18.
+- Attack method: the loss-threshold attack of Yeom et al., scored at low false-positive rates as recommended by Carlini et al. It gives a **lower bound** on leakage, so a formal guarantee is added with DP-SGD (Opacus RDP accountant).
+
+| ε (per site) | Noise σ | Macro-F1 | Accuracy | Attack AUC | Recall: disgust / fear / contempt |
+|---|---:|---:|---:|---:|---|
+| no DP | – | 66.1 ± 0.9 | 82.8 | 0.517 | 41 / 53 / 26 |
+| ∞ (clipping only) | 0 | 56.9 ± 1.0 | 83.8 | 0.509 | **3 / 27 / 0** |
+| 8 | 2.0 | 55.9 ± 0.5 | 82.9 | 0.510 | 0 / 26 / 3 |
+| 3 | 4.5 | 54.5 ± 0.8 | 81.1 | 0.512 | 2 / 23 / 5 |
+| 1 | 12.1 | 50.8 ± 1.0 | 76.9 | 0.513 | 2 / 23 / 3 |
+
+<p align="center"><img src="docs/figures/dp_tradeoff.png" width="80%" alt="DP-SGD privacy budget against macro-F1 and attack AUC"></p>
+
+> **The finding we care about most:** per-face gradient clipping alone leaves overall accuracy unchanged but wipes out the rare expressions. Rare classes are learned from a few faces that must move the model a lot, and clipping caps exactly that. A single accuracy number would hide it.
+
+### Error analysis and confidence
+
+<table>
+<tr>
+<td width="50%"><img src="docs/figures/confusion_lora.png" alt="Confusion matrix, CLIP + LoRA"></td>
+<td width="50%"><img src="docs/figures/reliability_lora.png" alt="Reliability diagram after temperature scaling"></td>
+</tr>
+<tr>
+<td align="center"><sub>Confusions are the ones humans make: contempt vs neutral, disgust vs anger, fear vs surprise.</sub></td>
+<td align="center"><sub>After temperature scaling, calibration error is 1.5 to 2.5%. The demo answers "Not sure" below a calibrated threshold.</sub></td>
+</tr>
+</table>
+
+Happy, neutral and surprise reach 85 to 95% recall for every model. Disgust (22 test faces), contempt (26) and fear (92) stay at 26 to 59%.
+
+### Unseen photos and demographic groups
+
+All models were tested, unchanged, on **91,793 unseen ExpW photos**, with apparent age, gender and race estimated by the public FairFace model. Every model loses **20 to 31 points** on unseen photos; FedAvg and centralized versions are within 1.3 points of each other, so federation does not hurt generalization. Faces estimated as 60+ trail the youngest group by 7 to 9 points for all six models. These are estimates of appearance, not identities.
+
+---
+
+## Edge demo: federated model on a Jetson Orin Nano
+
+A consent-gated **expression check-in** runs fully on the device: it asks for consent, finds the face, shows *"Possible expression: happy (78%)"* or *"Not sure"*, and **saves and sends nothing** (it shows live whether the network is on).
+
+| Device | CPU, ms per face (faces/s) | GPU (CUDA), ms per face (faces/s) |
+|---|---:|---:|
+| Laptop, RTX 5060 (ORT 1.32) | 2.1 (472) | **1.8** (543) |
+| Jetson Orin Nano, 25 W (ORT 1.23) | 15.4 (65) | **5.5** (183) |
+
+<sub>ResNet-18 exported to ONNX (outputs match PyTorch to 1.4×10⁻⁵), batch size 1, mean of 1,000 runs after 20 warm-up runs.</sub>
+
+On the Jetson the GPU is 2.8× faster than its CPU, and 6× faster than a 30 fps camera delivers frames.
+
+```mermaid
+flowchart LR
+    CAM[USB camera] --> J[Jetson Orin Nano<br/>face detect + ONNX Runtime CUDA]
+    J -- annotated video only,<br/>local link --> L[Laptop browser]
+    J -. no internet needed .- X((offline))
+```
+
+### Run it
+
+Get the exported model first (it is not stored in git; see **Get the model** below), then:
+
+```bash
+# Laptop or Jetson with a screen: opens a window
+python demo/checkin.py --onnx deploy/resnet18_ferplus_fedavg_a0.5_E2_s0.onnx --smooth 0.6
+
+# Headless Jetson: stream the annotated video to a browser on your laptop
+python3 demo/checkin.py --onnx deploy/resnet18_ferplus_fedavg_a0.5_E2_s0.onnx --smooth 0.6 --serve 8080
+# then open http://<jetson-ip>:8080   (USB-C link: http://192.168.55.1:8080)
+
+# Speed test
+python demo/checkin.py --onnx deploy/resnet18_ferplus_fedavg_a0.5_E2_s0.onnx --benchmark 500
+```
+
+Useful options: `--camera N`, `--video FILE`, `--cpu` (force CPU), `--images FOLDER` (run on a folder of photos), `--hide-face` (pixelate the face).
+
+**WSL users:** WSL cannot open the Windows webcam. Run `py demo/cam_share.py` in Windows PowerShell and pass `--video http://<windows-ip>:8081/stream` inside WSL.
+
+### Docker (x86 CPU, x86 GPU, and Jetson ARM64)
+
+```bash
+docker build -t fer-checkin:cpu .
+docker run --rm fer-checkin:cpu --benchmark 500
+
+# NVIDIA GPU (laptop)
+docker build -t fer-checkin:gpu --build-arg ORT="onnxruntime-gpu[cuda,cudnn]==1.32.0" .
+docker run --rm --gpus all fer-checkin:gpu --benchmark 500
+
+# ARM64 image for the Jetson, built on a laptop
+docker buildx build --platform linux/arm64 -t fer-checkin:cpu-arm64 --load .
+```
+
+Measured in Docker: laptop GPU 1.8 ms, laptop CPU 2.9 ms, Jetson CPU 18.4 ms per face. For the Jetson GPU use the native install below (`requirements-jetson.txt`, NVIDIA's `onnxruntime-gpu` build for JetPack 6).
+
+---
+
+## Get started
+
+```bash
+git clone https://github.com/TahnoonAlmazrouei/federated-affect-recognition.git
+cd federated-affect-recognition
 python3 -m venv .venv && source .venv/bin/activate
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128   # RTX 50-series
 pip install -r requirements.txt
-python -c "import torch; print(torch.cuda.get_device_name(0))"
 ```
 
-Install check on fake data with random weights (a few minutes, no dataset or internet):
+**Install check** on fake data with random weights (a few minutes, no dataset, no internet):
 
-```
+```bash
 FEDFER_RANDOM_INIT=1 python run_all.py --synthetic --smoke --out results_smoke --data data_smoke
 ```
 
-The first real run downloads ResNet-18 (≈45 MB), CLIP ViT-B/16 (≈600 MB) and DINOv2-small
-(≈90 MB) once. After that everything runs offline.
+### Data (not included)
 
-## Data
+| File | Where from |
+|---|---|
+| `data/fer2013.csv` | Kaggle, *Challenges in Representation Learning: Facial Expression Recognition* (join the competition) |
+| `data/fer2013new.csv` | github.com/microsoft/FERPlus (FER+ labels) |
+| ExpW, FairFace model | from their authors, for the cross-dataset test |
 
-FER+ needs the **CSV version** of FER2013, because its labels are matched by row:
+FER+ labels are the majority vote of 10 annotators; removed, unknown, not-a-face and tied faces are dropped, giving 26,940 train / 3,396 validation / 3,376 test faces over 8 expressions. The server uses only the small validation set to pick the backbone, FedProx μ, best round, calibration temperature and "not sure" threshold. Test data is used once per run.
 
-1. `data/fer2013.csv` from the Kaggle "Challenges in Representation Learning: Facial
-   Expression Recognition Challenge" page (Data tab; you must join the competition, which
-   needs a phone-verified Kaggle account). `icml_face_data.csv` from the same page also works.
-2. `data/fer2013new.csv` from github.com/microsoft/FERPlus.
+### Reproduce the study
 
-| Split | Images (FER+) | Used for |
-| --- | --- | --- |
-| Training | ≈28,400 | Divided among the 5 sites. Never leaves a site in federated runs. |
-| PublicTest (val) | ≈3,580 | A small public set the server holds: picks the backbone, FedProx μ, the best round, the confidence temperature, the "not sure" threshold and class weights. |
-| PrivateTest (test) | ≈3,570 | Final numbers only, used once per run. |
-
-Each image gets the majority vote of its 10 annotators. Images that FER+ removed, whose
-majority is unknown or not-a-face, or that tie, are dropped. `--labels ferplus7` drops
-contempt to get FER2013's 7 classes; `--labels fer` uses the original FER2013 labels and also
-works with the image-folder version (`data/train/<class>/`, `data/test/<class>/`).
-
-## Run everything
-
-```
-tmux new -s fer
-source .venv/bin/activate
-python run_all.py --quick      # seed 0 of everything (roughly 10 h on an RTX 5060 Laptop)
-python run_all.py              # adds seeds 1 and 2 (roughly 15 h more); finished runs are skipped
+```bash
+python run_all.py --quick                                   # seed 0 of everything (about 10 h)
+python run_all.py --seeds 1 2 --models clip_b16 resnet18    # more seeds; finished runs are skipped
+python -m fedfer.run_dp                                     # DP-SGD experiments
+python -m fedfer.report --out results_v3                    # tables, verdicts, figures
 ```
 
-Order: the head backbone choice, then per model the FedProx μ search, then for each seed:
-centralized, local-only, FedAvg at three skews, FedProx at two, equal-weight FedAvg at two,
-fp16 uploads. It is safe to stop (Ctrl+C) and restart. Rough GPU time per run: head < 1 min,
-ResNet-18 ≈ 15 min, CLIP LoRA ≈ 30 min. Results land in `results_v3/`:
+Safe to stop (Ctrl+C) and restart. Every run's numbers are saved as JSON next to the model choices made on validation data.
 
-- `summary.md`: model and μ choices, headline table, hypothesis verdicts, per-model tables
-  (accuracy with 95% bootstrap CI, communication, fairness incl. personalization, privacy,
-  confidence), per-class recall
-- `tables/*.csv`: the same tables for the report
-- `figures/*.png`: skew, communication (log scale), worst-site fairness, privacy, site emotion
-  mix, and per model: learning curves, per-class recall, confusion matrix, reliability diagram
-- `runs/*.json`: every number of every run; `models/*.pt`: the trained parts of each model
+### Get the model
 
-Single experiments (each picks the right learning rate, optimizer, size and rounds itself):
-
-```
-python -m fedfer.central   --backbone resnet18 --labels ferplus --seed 0
-python -m fedfer.fedavg    --backbone clip_b16_lora --labels ferplus --alpha 0.1 --seed 0
-python -m fedfer.fedavg    --backbone resnet18 --labels ferplus --alpha 0.1 --mu 0.01
-python -m fedfer.fedavg    --backbone resnet18 --labels ferplus --alpha 0.1 --agg uniform
-python -m fedfer.fedavg    --backbone resnet18 --labels ferplus --alpha 0.5 --fp16
-python -m fedfer.local_only --backbone clip_b16 --labels ferplus --alpha 0.5
-python -m fedfer.report --out results_v3
-```
-
-## Demos
-
-**1. Live federated training.** The shared model improves round by round while the number of
-face images sent stays at zero:
-
-```
-python demo/live_fedavg.py --backbone clip_b16 --labels ferplus --rounds 8
-```
-
-**2. Expression check-in (laptop or Jetson).** Export a trained model to ONNX (the graph
-takes a 48×48 grey face and does its own resizing), then run the check-in:
-
-```
+```bash
 python -m fedfer.export_onnx --model results_v3/models/resnet18_ferplus_fedavg_a0.5_E2_s0.pt
-python demo/checkin.py --onnx deploy/resnet18_ferplus_fedavg_a0.5_E2_s0.onnx
-python demo/checkin.py --onnx deploy/resnet18_ferplus_fedavg_a0.5_E2_s0.onnx --benchmark 200
+# writes deploy/*.onnx and deploy/*.json (classes, temperature, threshold)
 ```
 
-The check-in asks for consent, finds the face, and shows "Possible expression: …
-(confidence)" or "Not sure", with frames per second and network status. It saves nothing.
-`--images <folder>` runs it over a folder of photos named by their true expression.
+Or download the pre-exported `.onnx` + `.json` pair from this repository's **Releases** page into `deploy/`.
 
-**On the Jetson Orin Nano** (JetPack 6.x, inference only): copy `demo/checkin.py`,
-`requirements-jetson.txt` and the `.onnx` + `.json` pair from `deploy/`, then
-`python3 -m pip install -r requirements-jetson.txt` and run `checkin.py` as above. No PyTorch
-is needed. ResNet-18 is the practical model there; the LoRA model's ONNX file is ≈350 MB and
-slow on CPU.
+### Jetson Orin Nano (JetPack 6.x, inference only)
 
-## Testing on other datasets and demographic groups
+Copy `demo/checkin.py`, `requirements-jetson.txt` and the `.onnx` + `.json` pair, then `python3 -m pip install -r requirements-jetson.txt`. No PyTorch needed. For the GPU, install NVIDIA's `onnxruntime-gpu` wheel for JetPack 6 (jetson-ai-lab index), then run with `--serve` if there is no monitor.
 
-A model trained on FER+ is tested, unchanged, on faces from a dataset it never saw. Get each
-dataset from its authors (not from re-uploads) and unpack it under `data/`:
+---
 
-| Dataset | What it adds | Get it from |
-| --- | --- | --- |
-| ExpW (91,793 web faces, 7 classes) | A large in-the-wild test set | the authors' page at CUHK MMLab |
-| RAF-DB basic (3,068 test faces) | Real gender, race and age-group labels | the authors, by email request |
-| KDEF (straight-on photos of 70 actors) | Posed lab photos: a hard domain shift; gender | kdef.se, free registration |
+## Beyond the face: affective computing perspective
 
-```
-python -m fedfer.crossdata --dataset expw --root data/ExpW --model results_v3/models/*_fedavg_a0.5_*_s0.pt
-python -m fedfer.crossdata --dataset rafdb --root data/RAF-DB --model results_v3/models/*_s0.pt
-```
-
-Scores use only the classes both label sets share. When a dataset has demographic labels,
-accuracy is also reported per group (worst group, best-minus-worst gap).
-
-For datasets without them, `fedfer.annotate_fairface` estimates each face's *apparent* gender,
-race and age with the public FairFace model (download `res34_fair_align_multi_7_20190809.pt`
-from github.com/dchen236/FairFace). Run it once per dataset before `crossdata`:
-
-```
-python -m fedfer.annotate_fairface --dataset expw --root data/ExpW --weights data/fairface/res34_fair_align_multi_7_20190809.pt
-```
-
-These are a classifier's estimates of how a face looks, not the person's identity, and the
-report must say so. Real RAF-DB labels, when available, are the stronger evidence.
-
-## What is measured
-
-- **Accuracy:** test accuracy and macro-F1 with a 95% bootstrap interval, per-class recall,
-  confusion matrix. Mean ± std over 3 seeds, each a different split across sites.
-- **Compute matching:** centralized and local-only training get rounds × local epochs passes
-  over the data, the same as FedAvg, so the comparison is about federation, not training time.
-- **Communication:** MB uploaded and downloaded, and MB needed to reach 95% of centralized
-  validation macro-F1. Frozen pretrained weights are downloaded once from a public source and
-  carry no private data.
-- **Fairness across sites:** the shared model is scored on each site's own emotion mix (worst
-  site, best-minus-worst gap). The centralized model scored on the same mixes separates what
-  federation causes from what the mix itself causes. Personalized scores show what each site
-  gets after fine-tuning the final layer locally.
-- **Privacy risk:** a loss-threshold membership-inference attack. AUC, plus the true-positive
-  rate at 1% and 0.1% false positives, which is what matters for the most exposed people.
-- **Confidence:** calibration error after temperature scaling, and a "not sure" threshold
-  with its coverage and accuracy.
-
-## Files
-
-| File | Purpose |
-| --- | --- |
-| `fedfer/data.py` | FER2013 / FER+ loading, official split, Dirichlet split across sites |
-| `fedfer/features.py` | Frozen CLIP / DINOv2 features for the linear head, cached once |
-| `fedfer/model.py` | ResNet-18, CLIP + LoRA, linear head, small CNN; what travels |
-| `fedfer/engine.py` | Training, metrics, CIs, calibration, fairness, personalization, attack |
-| `fedfer/central.py` | Centralized baseline |
-| `fedfer/fedavg.py` | FedAvg, FedProx, equal-weight averaging, fp16 uploads |
-| `fedfer/local_only.py` | Each site alone |
-| `fedfer/report.py` | Tables, hypothesis verdicts, figures |
-| `fedfer/crossdata.py` | Test a trained model on ExpW, RAF-DB or KDEF, per demographic group |
-| `fedfer/annotate_fairface.py` | Apparent gender / race / age estimates with FairFace |
-| `fedfer/export_onnx.py` | ONNX export of any trained model, checked against PyTorch |
-| `run_all.py` | Runs the whole study |
-| `demo/` | Live training demo and the check-in |
+A facial expression is **not** a felt emotion. Emotion also depends on context, culture and how a person appraises a situation. The results show why this matters in practice: models trained on one dataset lose 20 to 31 points on photos from another, and older faces are served worst. So the system says *"possible expression"*, never *"you feel"*, answers *"Not sure"* when it should, is opt-in, offline and stores nothing, and reports per-site and per-group accuracy instead of one average. A natural next step is combining the face with voice and context.
 
 ## Honest limits
 
-- Sites are simulated. FER2013 has no person IDs, so a "site" is a group of strangers' faces
-  with a chosen emotion mix, not a real institution.
-- FER2013 images were collected from the web without the subjects' consent. Our privacy
-  analysis covers the training pipeline, not the dataset's origin.
-- CLIP, DINOv2 and ImageNet were pretrained on large web image collections that may include
-  some of the same source photos (never with these expression labels).
-- The membership attack here is a simple one; a stronger attack (Phase 2: LiRA) may find more.
-  No formal privacy guarantee is claimed in this phase (Phase 2 adds DP-SGD).
-- FER+ has no demographic labels. Fairness across gender, race and age is measured on other
-  datasets, with real labels (RAF-DB) or estimated apparent ones (FairFace), which carry
-  FairFace's own errors and binary gender scheme.
-- A facial expression is not a felt emotion. The demo says "possible expression".
+- Sites are **simulated** label splits of FER2013 (no person IDs), not real institutions with their own cameras and populations.
+- FER2013 was collected from the web without the subjects' consent. Our privacy claims cover our pipeline, not the data's origin.
+- The membership attack is a simple one. Stronger attacks (LiRA, gradient inversion) are future work. DP-SGD was applied to the linear head.
+- Disgust and contempt are rare, so macro-F1 is sensitive to a few faces. Some LoRA settings use one seed and are reported as direction only.
+- Demographic groups are FairFace estimates with their own errors and a binary gender scheme.
+- Not for judging feelings, honesty or suitability, and not for surveillance.
+
+## Repository layout
+
+```
+fedfer/
+  data.py            FER2013/FER+ loading, official split, Dirichlet split across sites
+  features.py        frozen CLIP / DINOv2 features, cached once
+  model.py           ResNet-18, CLIP + LoRA, linear head
+  engine.py          training, metrics, bootstrap CIs, calibration, fairness, membership attack
+  central.py         centralized baseline          local_only.py   each site alone
+  fedavg.py          FedAvg, FedProx, equal weights, fp16 uploads
+  dp_fedavg.py       DP-SGD at every site (Opacus)  run_dp.py      DP experiment runner
+  redo_mia.py        membership attack with float64 logit margins
+  crossdata.py       test on ExpW (and other sets) per demographic group
+  annotate_fairface.py   apparent gender / race / age with FairFace
+  export_onnx.py     ONNX export, checked against PyTorch
+  report.py          tables, hypothesis verdicts, figures
+demo/
+  checkin.py         consent-gated expression check-in (window or --serve browser stream)
+  cam_share.py       share the Windows webcam with WSL
+  live_fedavg.py     live federated training demo
+run_all.py           runs the whole study
+Dockerfile           CPU / GPU / ARM64 images for the check-in
+scripts/preflight.sh checks to run before pushing
+```
+
+## Team
+
+**CSBP499 Affective Computing, Section 01, Group G7**: Tahnoon Almazrouei, Ali Alghaithi, Mohamed Alqaydi, Khalifa Ahmed Alkaabi, Omar Khalfan Alnaqbi.
 
 ## References
 
-1. McMahan et al. Communication-Efficient Learning of Deep Networks from Decentralized Data. AISTATS 2017.
-2. Li et al. Federated Optimization in Heterogeneous Networks (FedProx). MLSys 2020.
-3. Goodfellow et al. Challenges in Representation Learning: A Report on Three Machine Learning Contests. ICONIP 2013. (FER2013)
-4. Barsoum et al. Training Deep Networks for Facial Expression Recognition with Crowd-Sourced Label Distribution. ICMI 2016. (FER+)
-5. Oquab et al. DINOv2: Learning Robust Visual Features without Supervision. TMLR 2024.
-6. Radford et al. Learning Transferable Visual Models From Natural Language Supervision. ICML 2021. (CLIP)
-7. Hsu, Qi, Brown. Measuring the Effects of Non-Identical Data Distribution for Federated Visual Classification. arXiv 2019.
-8. Hsieh et al. The Non-IID Data Quagmire of Decentralized Machine Learning. ICML 2020.
-9. Li, Sanjabi, Beirami, Smith. Fair Resource Allocation in Federated Learning. ICLR 2020.
-10. Kairouz et al. Advances and Open Problems in Federated Learning. Foundations and Trends in ML, 2021.
-11. Zhu, Liu, Han. Deep Leakage from Gradients. NeurIPS 2019.
-12. Yeom et al. Privacy Risk in Machine Learning: Analyzing the Connection to Overfitting. CSF 2018.
-13. Abadi et al. Deep Learning with Differential Privacy. CCS 2016.
-14. Konečný et al. Federated Learning: Strategies for Improving Communication Efficiency. arXiv 2016.
-15. Guo et al. On Calibration of Modern Neural Networks. ICML 2017.
-16. Geifman, El-Yaniv. Selective Classification for Deep Neural Networks. NeurIPS 2017.
-17. Barrett et al. Emotional Expressions Reconsidered. Psychological Science in the Public Interest, 2019.
-18. Shome, Kar. FedAffect: Few-Shot Federated Learning for Facial Expression Recognition. ICCV Workshops 2021.
-19. Siddiqui et al. FedNet: Federated Implementation of Neural Networks for Facial Expression Recognition. DASA 2022.
-20. Xie et al. FER-FL: Robust Federated Learning for Facial Expression Recognition in Heterogeneous Environments. Pattern Recognition, 2026.
-21. He et al. Deep Residual Learning for Image Recognition. CVPR 2016. (ResNet)
-22. Hu et al. LoRA: Low-Rank Adaptation of Large Language Models. ICLR 2022.
-23. Carlini et al. Membership Inference Attacks From First Principles. IEEE S&P 2022. (TPR at low FPR, LiRA)
-24. Efron, Tibshirani. An Introduction to the Bootstrap. Chapman & Hall, 1993.
-25. Karkkainen, Joo. FairFace: Face Attribute Dataset for Balanced Race, Gender, and Age. WACV 2021.
-26. Zhang, Luo, Loy, Tang. From Facial Expression Recognition to Interpersonal Relation Prediction. IJCV 2018. (ExpW)
-27. Li, Deng, Du. Reliable Crowdsourcing and Deep Locality-Preserving Learning for Expression Recognition in the Wild. CVPR 2017. (RAF-DB)
-28. Lundqvist, Flykt, Öhman. The Karolinska Directed Emotional Faces (KDEF). Karolinska Institutet, 1998.
-29. Dominguez-Catena, Paternain, Galar. Gender Stereotyping Impact in Facial Expression Recognition. ECML PKDD Workshops 2022.
+McMahan et al., *FedAvg*, AISTATS 2017 · Li et al., *FedProx*, MLSys 2020 · Goodfellow et al., *FER2013*, ICONIP 2013 · Barsoum et al., *FER+*, ICMI 2016 · Hsu et al., *Non-IID data (Dirichlet split)*, 2019 · Hu et al., *LoRA*, ICLR 2022 · Radford et al., *CLIP*, ICML 2021 · He et al., *ResNet*, CVPR 2016 · Yeom et al., *Privacy risk and overfitting*, CSF 2018 · Carlini et al., *LiRA*, IEEE S&P 2022 · Abadi et al., *DP-SGD*, CCS 2016 · Bagdasaryan et al., *Disparate impact of DP*, NeurIPS 2019 · Guo et al., *Calibration*, ICML 2017 · Karkkainen & Joo, *FairFace*, WACV 2021 · Zhang et al., *ExpW*, IJCV 2018 · Barrett et al., *Emotional expressions reconsidered*, 2019.
+
+## License
+
+Code: [MIT](LICENSE). Datasets and pretrained models keep their own licences and are not distributed here.
