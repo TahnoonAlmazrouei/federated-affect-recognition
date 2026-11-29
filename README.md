@@ -2,17 +2,25 @@
 
 # What Does Privacy Cost?
 
-### Federated facial expression recognition: accuracy, communication, fairness and leakage, measured together
+**Federated facial expression recognition, measured four ways: accuracy, communication, fairness and privacy.**
+
+Five labs train one expression model together. No face ever leaves its lab: only model updates travel.<br>
+The shared model then runs offline on an NVIDIA Jetson Orin Nano with a live camera.
+
+Trains on one laptop with an 8 GB NVIDIA GPU.
 
 [![CI](https://github.com/TahnoonAlmazrouei/federated-affect-recognition/actions/workflows/ci.yml/badge.svg)](https://github.com/TahnoonAlmazrouei/federated-affect-recognition/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
-![PyTorch](https://img.shields.io/badge/PyTorch-CUDA%2012.8-EE4C2C?logo=pytorch&logoColor=white)
-![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-GPU-005CED?logo=onnx&logoColor=white)
-![Jetson](https://img.shields.io/badge/NVIDIA%20Jetson-Orin%20Nano-76B900?logo=nvidia&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-x86%20%2B%20ARM64-2496ED?logo=docker&logoColor=white)
-![License](https://img.shields.io/badge/license-MIT-green)
+![release](https://img.shields.io/badge/release-v1.0-2ea043)
+![methods](https://img.shields.io/badge/methods-FedAvg%20%2B%20FedProx%20%2B%20DP--SGD-1f63b8)
+![models](https://img.shields.io/badge/models-ResNet--18%20%7C%20CLIP%20%2B%20LoRA-6a44c2)
+![edge](https://img.shields.io/badge/edge-Jetson%20Orin%20Nano%20%2B%20Docker-76B900?logo=nvidia&logoColor=white)
+![license](https://img.shields.io/badge/code-MIT-0b7a5c)
 
-*CSBP499 Affective Computing, Group G7, Section 01 &nbsp;|&nbsp; UAE University*
+<img src="docs/banner.svg" width="100%" alt="Five labs send only model updates to a server, which sends back one shared model">
+
+[Results](#results) · [How it works](#how-it-works) · [Edge demo](#edge-demo-federated-model-on-a-jetson-orin-nano) · [Get started](#get-started) · [Limits](#honest-limits)
+
+*CSBP499 Affective Computing, Group G7 · UAE University*
 
 </div>
 
@@ -30,7 +38,7 @@ Five simulated institutions each hold face images they are not allowed to share.
 | **Privacy** | A membership-inference attack finds only 1.1 to 2.7% of members at 1% false positives. DP-SGD costs 15 points at ε = 1 and **erases rare expressions** (disgust recall 41% → 3%) while overall accuracy looks unchanged. |
 | **Edge AI** | The federated ResNet-18 runs **fully offline on a Jetson Orin Nano GPU at 5.5 ms per face** (183 faces/s), with a consent-gated live camera demo. |
 
-97 training runs, 3 data splits (seeds), 7 hypotheses, about 17 hours on one RTX 5060 Laptop GPU.
+97 training runs, 3 data splits (seeds), 7 hypotheses, about 17 hours on one 8 GB laptop GPU.
 
 ---
 
@@ -161,7 +169,7 @@ A consent-gated **expression check-in** runs fully on the device: it asks for co
 
 | Device | CPU, ms per face (faces/s) | GPU (CUDA), ms per face (faces/s) |
 |---|---:|---:|
-| Laptop, RTX 5060 (ORT 1.32) | 2.1 (472) | **1.8** (543) |
+| Laptop, RTX 50-series 8 GB (ORT 1.32) | 2.1 (472) | **1.8** (543) |
 | Jetson Orin Nano, 25 W (ORT 1.23) | 15.4 (65) | **5.5** (183) |
 
 <sub>ResNet-18 exported to ONNX (outputs match PyTorch to 1.4×10⁻⁵), batch size 1, mean of 1,000 runs after 20 warm-up runs.</sub>
@@ -216,10 +224,10 @@ Measured in Docker: laptop GPU 1.8 ms, laptop CPU 2.9 ms, Jetson CPU 18.4 ms per
 ## Get started
 
 ```bash
-git clone https://github.com/TahnoonAlmazrouei/federated-affect-recognition.git
-cd federated-affect-recognition
+git clone https://github.com/YOUR-USERNAME/YOUR-REPO.git
+cd YOUR-REPO
 python3 -m venv .venv && source .venv/bin/activate
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128   # RTX 50-series
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128   # NVIDIA RTX 50-series
 pip install -r requirements.txt
 ```
 
