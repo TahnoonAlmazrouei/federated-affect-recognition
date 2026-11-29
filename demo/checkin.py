@@ -17,6 +17,7 @@ What it does and does not do:
 import argparse
 import json
 import os
+import platform
 import socket
 import threading
 import time
@@ -45,6 +46,8 @@ def _add_nvidia_dll_dirs():
 
 _add_nvidia_dll_dirs()
 import onnxruntime as ort  # noqa: E402
+
+WHERE = "the Jetson" if platform.machine() in ("aarch64", "arm64") else "the laptop"
 
 CONSENT = """
 ------------------------------------------------------------
@@ -195,10 +198,10 @@ class Streamer:
     """Serves the annotated video as an MJPEG stream, so a browser on another computer
     (e.g. the laptop connected to a headless Jetson) can watch it. Nothing is stored."""
 
-    PAGE = (b"<!doctype html><html><head><title>Expression check-in (Jetson)</title>"
+    PAGE = (b"<!doctype html><html><head><title>Expression check-in (" + WHERE.split()[-1].encode() + b")</title>"
             b"<style>body{margin:0;background:#111;color:#eee;font:16px sans-serif;text-align:center}"
             b"img{max-width:100%;height:auto;margin-top:12px}</style></head><body>"
-            b"<div style='padding:10px'>Expression check-in: computed on the Jetson, shown here</div>"
+            b"<div style='padding:10px'>Expression check-in: computed on " + WHERE.encode() + b"</div>"
             b"<img src='/stream'></body></html>")
 
     def __init__(self, port):
@@ -237,7 +240,7 @@ class Streamer:
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         ips = os.popen("hostname -I 2>/dev/null").read().split()
-        ips = [i for i in ips if ":" not in i and not i.startswith("172.17.")] or ["<jetson-ip>"]
+        ips = [i for i in ips if ":" not in i and not i.startswith("172.17.")] + ["localhost"]
         print("\nOpen one of these in a browser on the laptop:")
         for ip in ips:
             print(f"   http://{ip}:{port}")
@@ -323,7 +326,7 @@ def main():
             ok, frame = cam.read()
             if not ok:
                 break
-            if not args.video:
+            if not args.video or args.video.startswith("http"):
                 frame = cv2.flip(frame, 1)
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             faces = find_faces(detector, gray)
@@ -367,7 +370,7 @@ def main():
                         (10, h_img - 58), cv2.FONT_HERSHEY_SIMPLEX, 0.55, WHITE, 1)
             cv2.putText(frame, f"Network: {status[0]}", (10, h_img - 36), cv2.FONT_HERSHEY_SIMPLEX,
                         0.55, status[1], 1)
-            cv2.putText(frame, ("Computed on the Jetson. Nothing is saved. Ctrl+C on the Jetson to stop." if stream else
+            cv2.putText(frame, (f"Computed on {WHERE}. Nothing is saved. Ctrl+C to stop." if stream else
                                 "Face hidden. S: save screenshot. Q: quit." if args.save_dir else
                                 "Runs on this device. Nothing is saved. Press Q to quit."),
                         (10, h_img - 14), cv2.FONT_HERSHEY_SIMPLEX, 0.55, WHITE, 1)
