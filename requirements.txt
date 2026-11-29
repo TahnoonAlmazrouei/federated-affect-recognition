@@ -1,0 +1,11 @@
+# Install PyTorch FIRST, with the CUDA 12.8 build (needed for RTX 50-series cards):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# Then:
+#   pip install -r requirements.txt
+numpy>=1.26
+matplotlib>=3.8
+opencv-python>=4.9,<5   # 4.x ships the face detector file the demo uses
+torchvision>=0.20       # ResNet-18 with ImageNet weights
+transformers>=4.40      # downloads CLIP / DINOv2 once from Hugging Face
+onnx>=1.16
+onnxruntime>=1.18

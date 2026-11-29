@@ -1,0 +1,5 @@
+# On the Jetson (JetPack 6.x, Python 3.10) the demo only needs these. No PyTorch.
+#   python3 -m pip install -r requirements-jetson.txt
+numpy
+opencv-python>=4.9,<5
+onnxruntime
