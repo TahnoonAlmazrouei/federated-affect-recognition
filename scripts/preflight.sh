@@ -4,7 +4,7 @@ bad=0
 warn() { echo "WARN: $*"; bad=1; }
 
 echo "1. Files over 50 MB (GitHub refuses 100 MB):"
-big=$(find . -path ./.git -prune -o -type f -size +50M -print)
+big=$(git ls-files -z | xargs -0 du -k 2>/dev/null | awk '$1 > 51200 {print $2}')
 [ -n "$big" ] && { echo "$big"; warn "large files found, add to .gitignore or use a Release"; }
 
 echo "2. Data, weights and videos that must not be committed:"
