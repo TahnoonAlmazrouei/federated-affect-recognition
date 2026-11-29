@@ -47,3 +47,7 @@ Thumbs.db
 # Windows download leftovers
 *:Zone.Identifier
 *(1).py
+
+# Old archives and personal run scripts
+*.zip
+after_seed0.sh
